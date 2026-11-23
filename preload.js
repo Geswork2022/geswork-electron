@@ -21,8 +21,8 @@ contextBridge.exposeInMainWorld('electron', {
     }
   },
   clipboard: {
-    readText: () => clipboard.readText(),
-    writeText: (text) => clipboard.writeText(text)
+    readText: () => ipcRenderer.invoke('clipboard-read-text'),
+    writeText: (text) => ipcRenderer.invoke('clipboard-write-text', text)
   },
   
   // Ajouter les fonctions de mise à jour
