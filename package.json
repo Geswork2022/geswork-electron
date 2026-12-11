@@ -6,8 +6,8 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "build": "electron-builder build --mac --win",
-    "publish": "electron-builder build --mac --win --publish always"
+    "build": "node scripts/check-mac-notarization.js && electron-builder build --mac --win",
+    "publish": "node scripts/check-mac-notarization.js && electron-builder build --mac --win --publish always"
   },
   "keywords": [],
   "author": "",
@@ -37,7 +37,10 @@
         "dmg",
         "zip"
       ],
-      "identity": "R5TR4GT5CG"
+      "identity": "R5TR4GT5CG",
+      "notarize": {
+        "teamId": "R5TR4GT5CG"
+      }
     },
     "win": {
       "icon": "assets/icon.ico",

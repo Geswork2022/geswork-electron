@@ -39,6 +39,18 @@ npm start
 
 ### Création du package de l'application
 
+Version à distribuer (Mac + Windows, signée et notarisée par Apple) :
+
+```bash
+export APPLE_ID="adresse@exemple.fr"
+export APPLE_APP_SPECIFIC_PASSWORD="xxxx-xxxx-xxxx-xxxx"
+npm run publish
+```
+
+Sans notarisation, macOS refuse d'ouvrir l'appli téléchargée (« Apple n'a pas pu confirmer que Geswork ne contenait pas de logiciel malveillant »). `npm run build` et `npm run publish` s'arrêtent donc sur Mac si les identifiants manquent (voir `scripts/check-mac-notarization.js`). Pour un build de test non distribué : `SKIP_NOTARIZATION=1 npm run build`.
+
+Ancienne méthode, sans signature ni notarisation (tests uniquement) :
+
 Pour macOS :
 
 ```bash
