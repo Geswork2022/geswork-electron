@@ -28,6 +28,15 @@
     "directories": {
       "output": "dist"
     },
+    "files": [
+      "**/*",
+      "!.env",
+      "!.env.*",
+      "!*.certSigningRequest",
+      "!build-mac.sh",
+      "!scripts/**",
+      "!dist/**"
+    ],
     "mac": {
       "category": "public.app-category.productivity",
       "icon": "assets/icon.icns",
