@@ -28,13 +28,17 @@ const WINDOW_KINDS = {
 };
 
 const SECONDARY_SIZE = { width: 1200, height: 850 };
+
+// Zoom de l'interface, commun à toutes les fenêtres et gardé d'un lancement à
+// l'autre. Sur un écran Retina, 80 ou 90 % donne plus de place.
+const ZOOM_LEVELS = [0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5];
 const STATE_VERSION = 1;
 const SAVE_DELAY_MS = 500;
 
 let options = null; // { appUrl, isInternalUrl, preload, icon, setupContents }
 let records = new Map(); // id de BrowserWindow -> { win, kind, key }
 let mainRecord = null;
-let state = { version: STATE_VERSION, main: null, windows: [] };
+let state = { version: STATE_VERSION, main: null, windows: [], zoom: 1 };
 let isQuitting = false;
 let saveTimer = null;
 let nextKey = 1;
@@ -57,12 +61,13 @@ function loadState() {
         version: STATE_VERSION,
         main: raw.main || null,
         windows: Array.isArray(raw.windows) ? raw.windows : [],
+        zoom: validZoom(raw.zoom) || 1,
       };
     }
   } catch {
     // Premier lancement ou fichier illisible : disposition par défaut
   }
-  return { version: STATE_VERSION, main: null, windows: [] };
+  return { version: STATE_VERSION, main: null, windows: [], zoom: 1 };
 }
 
 function writeState() {
@@ -177,6 +182,7 @@ function defaultSecondaryBounds() {
 
 function webPreferences(kind) {
   return {
+    zoomFactor: state.zoom,
     spellcheck: true,
     nodeIntegration: false,
     contextIsolation: true,
@@ -227,6 +233,7 @@ function createWindow({ kind, url, entry }) {
   if (badgeCount > 0) applyBadgeToWindow(win);
 
   options.setupContents(win.webContents, { kind, isMain });
+  setupZoom(win.webContents);
 
   win.once('ready-to-show', () => {
     if (entry?.maximized) win.maximize();
@@ -380,6 +387,51 @@ function allWindows() {
 }
 
 // ---------------------------------------------------------------------------
+// Zoom
+// ---------------------------------------------------------------------------
+
+function validZoom(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= ZOOM_LEVELS[0] && n <= ZOOM_LEVELS[ZOOM_LEVELS.length - 1]
+    ? n
+    : null;
+}
+
+function getZoom() {
+  return state.zoom;
+}
+
+// Toutes les fenêtres, y compris celles ouvertes par le site
+function applyZoom(contents) {
+  if (!contents.isDestroyed()) contents.setZoomFactor(state.zoom);
+}
+
+function setZoom(value) {
+  const zoom = validZoom(value);
+  if (!zoom || zoom === state.zoom) return;
+  state.zoom = zoom;
+  for (const win of BrowserWindow.getAllWindows()) applyZoom(win.webContents);
+  scheduleSave();
+  options.onZoomChanged?.(zoom);
+}
+
+// direction : 1 pour agrandir, -1 pour réduire
+function stepZoom(direction) {
+  const current = state.zoom;
+  const next = direction > 0
+    ? ZOOM_LEVELS.find((z) => z > current + 0.001)
+    : [...ZOOM_LEVELS].reverse().find((z) => z < current - 0.001);
+  if (next) setZoom(next);
+}
+
+// Le niveau suit la fenêtre d'une page à l'autre, et Ctrl + molette (ou Cmd +
+// molette) change le zoom de toutes les fenêtres.
+function setupZoom(contents) {
+  contents.on('did-finish-load', () => applyZoom(contents));
+  contents.on('zoom-changed', (event, direction) => stepZoom(direction === 'in' ? 1 : -1));
+}
+
+// ---------------------------------------------------------------------------
 // Pastille de messages non lus
 // ---------------------------------------------------------------------------
 
@@ -427,6 +479,11 @@ function setBadgeCount(count) {
 
 module.exports = {
   WINDOW_KINDS,
+  ZOOM_LEVELS,
+  getZoom,
+  setZoom,
+  stepZoom,
+  setupZoom,
   init,
   restoreLayout,
   getMain,

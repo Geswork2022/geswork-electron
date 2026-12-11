@@ -95,6 +95,7 @@ function setupWindowOpenHandling(contents) {
             nodeIntegration: false,
             contextIsolation: true,
             preload: PRELOAD,
+            zoomFactor: windowManager.getZoom(),
             // Sans ça, la fenêtre hériterait du type de sa fenêtre d'origine
             additionalArguments: ['--geswork-window-kind=popup'],
           },
@@ -120,6 +121,7 @@ function setupChildWindow(child) {
   const contents = child.webContents;
   setupWindowOpenHandling(contents);
   setupContextMenu(contents);
+  windowManager.setupZoom(contents);
 
   // L'onglet vide reçoit son adresse depuis la page d'origine : si elle est
   // externe, on l'ouvre dans le navigateur et on ferme la fenêtre vide.
@@ -384,9 +386,40 @@ function buildMenu() {
         { role: 'forceReload', label: 'Forcer le rechargement' },
         { role: 'toggleDevTools', label: 'Outils de développement' },
         { type: 'separator' },
-        { role: 'resetZoom', label: 'Taille réelle' },
-        { role: 'zoomIn', label: 'Zoom avant' },
-        { role: 'zoomOut', label: 'Zoom arrière' },
+        {
+          label: 'Zoom',
+          submenu: [
+            ...windowManager.ZOOM_LEVELS.map((zoom) => ({
+              label: `${Math.round(zoom * 100)} %`,
+              type: 'radio',
+              checked: Math.abs(windowManager.getZoom() - zoom) < 0.001,
+              click: () => windowManager.setZoom(zoom)
+            }))
+          ]
+        },
+        {
+          label: 'Taille réelle (100 %)',
+          accelerator: 'CmdOrCtrl+0',
+          click: () => windowManager.setZoom(1)
+        },
+        {
+          label: 'Zoom avant',
+          accelerator: 'CmdOrCtrl+Plus',
+          click: () => windowManager.stepZoom(1)
+        },
+        // Même action sans Maj (Cmd + =), comme dans les navigateurs
+        {
+          label: 'Zoom avant',
+          accelerator: 'CmdOrCtrl+=',
+          visible: false,
+          acceleratorWorksWhenHidden: true,
+          click: () => windowManager.stepZoom(1)
+        },
+        {
+          label: 'Zoom arrière',
+          accelerator: 'CmdOrCtrl+-',
+          click: () => windowManager.stepZoom(-1)
+        },
         { type: 'separator' },
         { role: 'togglefullscreen', label: 'Plein écran' }
       ]
@@ -492,6 +525,8 @@ app.whenReady().then(() => {
     preload: PRELOAD,
     icon: windowIcon(),
     setupContents: setupAppContents,
+    // Le menu montre le niveau choisi
+    onZoomChanged: () => buildMenu(),
   });
   buildMenu();
   setupDownloads();

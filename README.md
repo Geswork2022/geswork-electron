@@ -23,6 +23,7 @@ Geswork Electron permet d'accéder à l'interface web pro.geswork.fr dans une ap
 | Fenêtre principale | `Cmd/Ctrl+1` |
 | Messagerie (`/webmail`) | `Cmd/Ctrl+2` |
 
+- Zoom de l'interface (menu Présentation > Zoom, de 67 % à 150 %, ou `Cmd/Ctrl` + `+` / `-` / `0`, ou `Ctrl` + molette). Il s'applique à toutes les fenêtres et reste d'un lancement à l'autre. Sur un écran Retina, 80 ou 90 % donne plus de place.
 - Clic droit sur un lien Geswork : « Ouvrir dans une nouvelle fenêtre ». Le clic droit propose aussi copier / coller et les corrections d'orthographe.
 - La fenêtre Messagerie est unique : la rouvrir la remet au premier plan.
 - La disposition (adresse, taille, position, écran) est enregistrée dans `window-state.json`, dans le dossier de données de l'appli. Une fenêtre enregistrée sur un écran débranché depuis réapparaît au centre de l'écran principal.
