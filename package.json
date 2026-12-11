@@ -1,13 +1,13 @@
 {
   "name": "geswork",
   "productName": "Geswork",
-  "version": "1.0.1",
+  "version": "1.0.10",
   "description": "",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "build": "electron-builder build --mac --win",
-    "publish": "electron-builder build --mac --win --publish always"
+    "build": "node scripts/check-mac-notarization.js && electron-builder build --mac --win",
+    "publish": "node scripts/check-mac-notarization.js && electron-builder build --mac --win --publish always"
   },
   "keywords": [],
   "author": "",
@@ -28,16 +28,34 @@
     "directories": {
       "output": "dist"
     },
+    "files": [
+      "**/*",
+      "!.env",
+      "!.env.*",
+      "!*.certSigningRequest",
+      "!build-mac.sh",
+      "!scripts/**",
+      "!dist/**"
+    ],
     "mac": {
       "category": "public.app-category.productivity",
       "icon": "assets/icon.icns",
       "hardenedRuntime": true,
       "gatekeeperAssess": false,
       "target": [
-        "dmg",
-        "zip"
+        {
+          "target": "dmg",
+          "arch": ["arm64", "x64"]
+        },
+        {
+          "target": "zip",
+          "arch": ["arm64", "x64"]
+        }
       ],
-      "identity": "R5TR4GT5CG"
+      "identity": "R5TR4GT5CG",
+      "notarize": {
+        "teamId": "R5TR4GT5CG"
+      }
     },
     "win": {
       "icon": "assets/icon.ico",
