@@ -2,8 +2,11 @@ const { app, BrowserWindow, screen, Menu, Notification, ipcMain, dialog, shell, 
 const fs = require('fs');
 const path = require('path');
 const { autoUpdater } = require('electron-updater');
+const windowManager = require('./window-manager');
 
-const APP_URL = 'https://pro.geswork.fr';
+// GESWORK_APP_URL permet de pointer vers un front local pendant le développement
+const APP_URL = (!app.isPackaged && process.env.GESWORK_APP_URL) || 'https://pro.geswork.fr';
+const APP_ORIGIN = new URL(APP_URL).origin;
 
 if (process.platform === 'darwin') {
   // Ces deux lignes sont cruciales pour macOS
@@ -21,13 +24,19 @@ if (!isPrimaryInstance) {
   app.quit();
 }
 
-let mainWindow = null;
+// --open-window=messagerie : lancement depuis un bouton épinglé (Windows)
+function requestedKind(argv) {
+  const arg = argv.find((a) => a.startsWith('--open-window='));
+  return arg ? arg.slice('--open-window='.length) : null;
+}
 
-app.on('second-instance', () => {
-  if (mainWindow) {
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.show();
-    mainWindow.focus();
+app.on('second-instance', (event, argv) => {
+  if (!app.isReady()) return;
+  const kind = requestedKind(argv);
+  if (kind && windowManager.WINDOW_KINDS[kind]) {
+    windowManager.openKind(kind);
+  } else {
+    windowManager.showMain();
   }
 });
 
@@ -42,6 +51,7 @@ function isInternalUrl(url) {
   try {
     const { protocol, hostname } = new URL(url);
     if (protocol !== 'https:' && protocol !== 'http:') return false;
+    if (new URL(url).origin === APP_ORIGIN) return true;
     return hostname.endsWith('.geswork.fr') && hostname !== 'www.geswork.fr';
   } catch {
     return false;
@@ -80,6 +90,14 @@ function setupWindowOpenHandling(contents) {
           titleBarStyle: 'default',
           autoHideMenuBar: true,
           icon: windowIcon(),
+          webPreferences: {
+            spellcheck: true,
+            nodeIntegration: false,
+            contextIsolation: true,
+            preload: PRELOAD,
+            // Sans ça, la fenêtre hériterait du type de sa fenêtre d'origine
+            additionalArguments: ['--geswork-window-kind=popup'],
+          },
         },
       };
     }
@@ -101,6 +119,7 @@ function setupWindowOpenHandling(contents) {
 function setupChildWindow(child) {
   const contents = child.webContents;
   setupWindowOpenHandling(contents);
+  setupContextMenu(contents);
 
   // L'onglet vide reçoit son adresse depuis la page d'origine : si elle est
   // externe, on l'ouvre dans le navigateur et on ferme la fenêtre vide.
@@ -138,7 +157,7 @@ function setupDownloads() {
 
     // Une fenêtre ouverte juste pour lancer le téléchargement resterait vide
     const win = contents && BrowserWindow.fromWebContents(contents);
-    if (win && win !== mainWindow && isBlankUrl(contents.getURL())) {
+    if (win && !windowManager.isManaged(win) && isBlankUrl(contents.getURL())) {
       setImmediate(() => !win.isDestroyed() && win.close());
     }
 
@@ -174,30 +193,18 @@ function windowIcon() {
     : path.join(__dirname, 'assets/icon.ico');
 }
 
-function createMainWindow() {
-  const { width, height } = screen.getPrimaryDisplay().workAreaSize;
+const PRELOAD = path.join(__dirname, 'preload.js');
 
-  mainWindow = new BrowserWindow({
-    width: width,
-    height: height,
-    icon: windowIcon(),
-    frame: process.platform === 'darwin' ? false : true,
-    titleBarStyle: process.platform === 'darwin' ? 'hidden' : 'default',
-    autoHideMenuBar: process.platform !== 'darwin',
-    webPreferences: {
-      spellcheck: true,
-      nodeIntegration: false,
-      contextIsolation: true,
-      preload: path.join(__dirname, 'preload.js')
-    }
-  });
+// Appelé pour chaque fenêtre de l'appli (principale, Messagerie, page...)
+function setupAppContents(contents, { isMain }) {
+  setupWindowOpenHandling(contents);
+  setupContextMenu(contents);
 
-  setupWindowOpenHandling(mainWindow.webContents);
-
-  mainWindow.loadURL(APP_URL);
-
-  mainWindow.webContents.on('did-finish-load', () => {
-    mainWindow.webContents.insertCSS(`
+  // Fenêtre principale sur Mac : sans barre de titre, l'en-tête et la barre
+  // latérale servent à déplacer la fenêtre. Les autres ont une barre de titre.
+  if (!isMain) return;
+  contents.on('did-finish-load', () => {
+    contents.insertCSS(`
             .header, #header, .app-header {
                 -webkit-app-region: drag;
             }
@@ -218,9 +225,80 @@ function createMainWindow() {
             }
         `).catch(err => console.error('Failed to insert CSS', err));
   });
+}
 
-  mainWindow.on('closed', () => {
-    mainWindow = null;
+// ---------------------------------------------------------------------------
+// Clic droit
+// ---------------------------------------------------------------------------
+
+function setupContextMenu(contents) {
+  contents.on('context-menu', (event, params) => {
+    const items = [];
+    const separate = () => {
+      if (items.length && items[items.length - 1].type !== 'separator') {
+        items.push({ type: 'separator' });
+      }
+    };
+
+    // Correcteur orthographique
+    if (params.misspelledWord) {
+      for (const suggestion of params.dictionarySuggestions.slice(0, 5)) {
+        items.push({ label: suggestion, click: () => contents.replaceMisspelling(suggestion) });
+      }
+      items.push({
+        label: 'Ajouter au dictionnaire',
+        click: () => contents.session.addWordToSpellCheckerDictionary(params.misspelledWord),
+      });
+      separate();
+    }
+
+    // Liens
+    if (params.linkURL) {
+      if (isInternalUrl(params.linkURL)) {
+        items.push({
+          label: 'Ouvrir dans une nouvelle fenêtre',
+          click: () => windowManager.openPage(params.linkURL),
+        });
+      } else if (/^(https?|mailto|tel):/.test(params.linkURL)) {
+        items.push({ label: 'Ouvrir dans le navigateur', click: () => openExternally(params.linkURL) });
+      }
+      items.push({ label: "Copier l'adresse du lien", click: () => clipboard.writeText(params.linkURL) });
+      separate();
+    }
+
+    // Images
+    if (params.mediaType === 'image' && params.srcURL) {
+      items.push({ label: "Copier l'image", click: () => contents.copyImageAt(params.x, params.y) });
+      separate();
+    }
+
+    // Texte
+    const { editFlags } = params;
+    if (params.isEditable) {
+      items.push(
+        { label: 'Couper', enabled: editFlags.canCut, click: () => contents.cut() },
+        { label: 'Copier', enabled: editFlags.canCopy, click: () => contents.copy() },
+        { label: 'Coller', enabled: editFlags.canPaste, click: () => contents.paste() },
+        { type: 'separator' },
+        { label: 'Tout sélectionner', enabled: editFlags.canSelectAll, click: () => contents.selectAll() },
+      );
+    } else if (params.selectionText.trim()) {
+      items.push({ label: 'Copier', click: () => contents.copy() });
+    }
+
+    // Rien de particulier sous la souris : la page elle-même
+    if (!items.length && isInternalUrl(params.pageURL)) {
+      items.push({
+        label: 'Ouvrir la page dans une nouvelle fenêtre',
+        click: () => windowManager.openPage(contents.getURL()),
+      });
+    }
+
+    while (items.length && items[items.length - 1].type === 'separator') items.pop();
+    if (!items.length) return;
+
+    const win = BrowserWindow.fromWebContents(contents);
+    Menu.buildFromTemplate(items).popup(win ? { window: win } : {});
   });
 }
 
@@ -231,7 +309,8 @@ function loadNotificationTest() {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
-      preload: path.join(__dirname, 'preload.js')
+      preload: PRELOAD,
+      additionalArguments: ['--geswork-window-kind=popup'],
     }
   });
 
@@ -239,7 +318,7 @@ function loadNotificationTest() {
 }
 
 function focusedContents() {
-  const win = BrowserWindow.getFocusedWindow() || mainWindow;
+  const win = BrowserWindow.getFocusedWindow() || windowManager.getMain();
   return win ? win.webContents : null;
 }
 
@@ -316,9 +395,38 @@ function buildMenu() {
       label: 'Fenêtre',
       role: 'window',
       submenu: [
+        {
+          label: 'Nouvelle fenêtre',
+          accelerator: 'CmdOrCtrl+N',
+          click: () => windowManager.openPage(APP_URL)
+        },
+        {
+          label: 'Ouvrir la page dans une nouvelle fenêtre',
+          accelerator: 'CmdOrCtrl+Shift+N',
+          click: () => {
+            const c = focusedContents();
+            const url = c && c.getURL();
+            windowManager.openPage(isInternalUrl(url) ? url : APP_URL);
+          }
+        },
+        { type: 'separator' },
+        {
+          label: 'Fenêtre principale',
+          accelerator: 'CmdOrCtrl+1',
+          click: () => windowManager.showMain()
+        },
+        ...Object.entries(windowManager.WINDOW_KINDS).map(([kind, config]) => ({
+          label: config.label,
+          accelerator: config.accelerator,
+          click: () => windowManager.openKind(kind)
+        })),
+        { type: 'separator' },
         { role: 'minimize', label: 'Réduire' },
         { role: 'zoom', label: 'Agrandir' },
-        { role: 'close', label: 'Fermer la fenêtre' }
+        { role: 'close', label: 'Fermer la fenêtre' },
+        ...(process.platform === 'darwin'
+          ? [{ type: 'separator' }, { role: 'front', label: 'Tout ramener au premier plan' }]
+          : [])
       ]
     }
   ];
@@ -363,6 +471,8 @@ function setupAutoUpdater() {
     dialog.showMessageBox(dialogOpts).then((returnValue) => {
       if (returnValue.response === 0) {
         // Si l'utilisateur clique sur "Redémarrer"
+        // Les fenêtres ouvertes seront rouvertes après la mise à jour
+        windowManager.prepareForQuit();
         autoUpdater.quitAndInstall();
       }
     });
@@ -376,9 +486,19 @@ function setupAutoUpdater() {
 
 app.whenReady().then(() => {
   if (!isPrimaryInstance) return;
+  windowManager.init({
+    appUrl: APP_URL,
+    isInternalUrl,
+    preload: PRELOAD,
+    icon: windowIcon(),
+    setupContents: setupAppContents,
+  });
   buildMenu();
   setupDownloads();
-  createMainWindow();
+  windowManager.restoreLayout();
+
+  const kind = requestedKind(process.argv);
+  if (kind && windowManager.WINDOW_KINDS[kind]) windowManager.openKind(kind);
 
   // Configurer les mises à jour automatiques
   setupAutoUpdater();
@@ -390,55 +510,72 @@ app.on('window-all-closed', () => {
   }
 });
 
-app.on('activate', () => {
-  if (mainWindow === null) {
-    createMainWindow();
-  } else {
-    mainWindow.show();
-  }
+// Mac : clic sur l'icône du Dock
+app.on('activate', (event, hasVisibleWindows) => {
+  if (!app.isReady() || !isPrimaryInstance) return;
+  if (!hasVisibleWindows) windowManager.showMain();
 });
+
+// Avec plusieurs fenêtres ouvertes, chacune reçoit le même événement du serveur
+// et demande la même notification : on n'en affiche qu'une.
+const NOTIFICATION_DEDUP_MS = 5000;
+const recentNotifications = new Map();
+
+function isDuplicateNotification(key) {
+  const now = Date.now();
+  for (const [k, time] of recentNotifications) {
+    if (now - time > NOTIFICATION_DEDUP_MS) recentNotifications.delete(k);
+  }
+  if (recentNotifications.has(key)) return true;
+  recentNotifications.set(key, now);
+  return false;
+}
+
+// Ouvre l'adresse d'une notification : dans la fenêtre dédiée qui lui
+// correspond si elle est ouverte (ex. un mail dans Messagerie), sinon dans la
+// fenêtre principale.
+function openNotificationUrl(url) {
+  let fullURL;
+  try {
+    // Adresse absolue, ou relative au site (« ?openchat=12 », « /webmail »)
+    fullURL = /^https?:\/\//.test(url)
+      ? url
+      : `${APP_ORIGIN}${url.startsWith('/') ? '' : '/'}${url}`;
+    new URL(fullURL);
+  } catch {
+    return;
+  }
+
+  const kind = windowManager.kindForUrl(fullURL);
+  const win = (kind && windowManager.findKind(kind)) || windowManager.showMain();
+  win.loadURL(fullURL);
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
 
 // Fonction pour envoyer une notification
 function sendNotification(title, body, icon, url) {
-  if (Notification.isSupported()) {
-    const notification = new Notification({
-      title: title,
-      body: body,
-      icon: icon || path.join(__dirname, 'assets/icon.png'),
-      silent: false
-    });
+  if (!Notification.isSupported()) return false;
+  if (isDuplicateNotification(JSON.stringify([title, body, url || '']))) return true;
 
-    // Ajouter un gestionnaire d'événement pour le clic sur la notification
+  const notification = new Notification({
+    title: title,
+    body: body,
+    icon: icon || path.join(__dirname, 'assets/icon.png'),
+    silent: false
+  });
+
+  notification.on('click', () => {
     if (url) {
-      notification.on('click', () => {
-        // Vérifier si la fenêtre principale existe
-        if (mainWindow) {
-          // Si l'URL est absolue (commence par http ou https)
-          if (url.startsWith('http://') || url.startsWith('https://')) {
-            mainWindow.loadURL(url);
-          }
-          // Si c'est une URL relative au site déjà chargé
-          else {
-            // Obtenir l'URL actuelle
-            const currentURL = mainWindow.webContents.getURL();
-            // Extraire la base de l'URL (domaine)
-            const baseURL = new URL(currentURL).origin;
-            // Construire l'URL complète
-            const fullURL = `${baseURL}${url.startsWith('/') ? '' : '/'}${url}`;
-            mainWindow.loadURL(fullURL);
-          }
-
-          // Remettre le focus sur la fenêtre principale
-          mainWindow.show();
-          mainWindow.focus();
-        }
-      });
+      openNotificationUrl(url);
+    } else {
+      windowManager.showMain();
     }
+  });
 
-    notification.show();
-    return true;
-  }
-  return false;
+  notification.show();
+  return true;
 }
 
 // Écouteur d'événement IPC pour les notifications
@@ -466,4 +603,41 @@ ipcMain.handle('check-for-updates', async () => {
     console.error('Erreur lors de la vérification des mises à jour:', error);
     return { updateAvailable: false, error: error.message };
   }
+});
+
+// ---------------------------------------------------------------------------
+// Fenêtres et pastille, à disposition du site (voir preload.js)
+// ---------------------------------------------------------------------------
+
+function isFromGeswork(event) {
+  const url = event.senderFrame && event.senderFrame.url;
+  return !!url && isInternalUrl(url);
+}
+
+// Ouvre une fenêtre dédiée (« messagerie ») ou une page dans une nouvelle fenêtre
+ipcMain.handle('windows:open', (event, target) => {
+  if (!isFromGeswork(event) || typeof target !== 'string') return false;
+  if (windowManager.WINDOW_KINDS[target]) {
+    return !!windowManager.openKind(target);
+  }
+  let url;
+  try {
+    url = new URL(target, event.senderFrame.url).toString();
+  } catch {
+    return false;
+  }
+  return !!windowManager.openPage(url);
+});
+
+ipcMain.handle('windows:open-main', (event) => {
+  if (!isFromGeswork(event)) return false;
+  windowManager.showMain();
+  return true;
+});
+
+// Nombre de messages non lus, affiché sur l'icône de l'appli
+ipcMain.handle('badge:set-count', (event, count) => {
+  if (!isFromGeswork(event)) return false;
+  windowManager.setBadgeCount(count);
+  return true;
 });
