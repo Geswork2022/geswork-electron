@@ -7,7 +7,7 @@
   "scripts": {
     "start": "electron .",
     "build": "node scripts/check-mac-notarization.js && electron-builder build --mac --win",
-    "publish": "node scripts/check-mac-notarization.js && electron-builder build --mac --win --publish always"
+    "publish": "sh scripts/publish.sh"
   },
   "keywords": [],
   "author": "",
@@ -53,14 +53,15 @@
         }
       ],
       "identity": "R5TR4GT5CG",
-      "notarize": {
-        "teamId": "R5TR4GT5CG"
-      }
+      "notarize": true
     },
     "win": {
       "icon": "assets/icon.ico",
       "target": [
-        "nsis"
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
       ]
     },
     "nsis": {

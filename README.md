@@ -80,15 +80,34 @@ GESWORK_APP_URL=http://localhost:3000 npm start
 
 ### Création du package de l'application
 
-Version à distribuer (Mac + Windows, signée et notarisée par Apple) :
+Version à distribuer : Mac (Apple Silicon + Intel, signée et notarisée par Apple) et Windows x64, envoyée en brouillon de release sur GitHub.
+
+Prérequis sur le Mac qui publie (une seule fois) :
+
+- Le certificat « Developer ID Application: GSME (R5TR4GT5CG) » **avec sa clé privée** dans le trousseau « session ». Vérification : `security find-identity -v -p codesigning` doit afficher 1 identité valide. Si elle est listée mais pas valide, il manque l'intermédiaire Apple [Developer ID G2](https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer).
+- Un profil de notarisation dans le trousseau, créé à partir d'une clé d'API App Store Connect (Utilisateurs et accès › Intégrations › Clés de l'équipe, accès Developer). Garder le fichier `.p8` hors du dépôt :
+
+  ```bash
+  xcrun notarytool store-credentials geswork-notary --key ~/.appstoreconnect/private_keys/AuthKey_<KEY_ID>.p8 --key-id <KEY_ID> --issuer <ISSUER_ID>
+  ```
+
+- Sur un Mac Apple Silicon, Rosetta 2 (`softwareupdate --install-rosetta`) : electron-builder s'en sert pour préparer l'exécutable Windows.
+
+- Un token GitHub avec droit d'écriture sur le dépôt, rangé dans le trousseau (la commande le demande sans l'afficher) :
+
+  ```bash
+  security add-generic-password -a "$USER" -s geswork-github-token -w
+  ```
+
+Publication (`scripts/publish.sh` lit le profil `geswork-notary` et le token dans le trousseau) :
 
 ```bash
-export APPLE_ID="adresse@exemple.fr"
-export APPLE_APP_SPECIFIC_PASSWORD="xxxx-xxxx-xxxx-xxxx"
 npm run publish
 ```
 
-Sans notarisation, macOS refuse d'ouvrir l'appli téléchargée (« Apple n'a pas pu confirmer que Geswork ne contenait pas de logiciel malveillant »). `npm run build` et `npm run publish` s'arrêtent donc sur Mac si les identifiants manquent (voir `scripts/check-mac-notarization.js`). Pour un build de test non distribué : `SKIP_NOTARIZATION=1 npm run build`.
+Les fichiers arrivent dans un brouillon de release : rien n'est proposé aux utilisateurs avant « Publish release » sur GitHub.
+
+Sans notarisation, macOS refuse d'ouvrir l'appli téléchargée (« Apple n'a pas pu confirmer que Geswork ne contenait pas de logiciel malveillant »), et une appli Mac non signée ne peut pas se mettre à jour automatiquement. `npm run build` et `npm run publish` s'arrêtent donc sur Mac si les identifiants manquent (voir `scripts/check-mac-notarization.js`). La méthode identifiant Apple + mot de passe pour app n'est plus acceptée : avec `"notarize": true`, electron-builder 24 la confierait à `altool`, qu'Apple a arrêté. Pour un build de test non distribué : `SKIP_NOTARIZATION=1 npm run build`.
 
 Ancienne méthode, sans signature ni notarisation (tests uniquement) :
 
